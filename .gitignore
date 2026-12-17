@@ -1,0 +1,12 @@
+# Binarios y dependencias descargables automáticamente
+Mixtape.exe
+yt-dlp.exe
+_internal/
+ffmpeg/
+
+# Datos de usuario, descargas y temporales
+Descargas/
+*.config.json
+.update_staging/
+*.bak
+instrucciones.txt
