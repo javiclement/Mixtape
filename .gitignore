@@ -1,6 +1,7 @@
 # Binarios y dependencias descargables automáticamente
 Mixtape.exe
 yt-dlp.exe
+deno.exe
 _internal/
 ffmpeg/
 

@@ -30,10 +30,12 @@ namespace YTDLPPortable
         private CancellationTokenSource _downloadCts;
         private CancellationTokenSource _updateCts;
         private CancellationTokenSource _ffmpegCts;
+        private CancellationTokenSource _denoCts;
         private bool _isDetecting;
         private bool _isDownloading;
         private bool _isUpdating;
         private bool _isDownloadingFfmpeg;
+        private bool _isDownloadingDeno;
 
         // UI Elements
         private Border _rootBorder;
@@ -1377,6 +1379,13 @@ namespace YTDLPPortable
             {
                 await BootstrapFfmpegAsync();
             }
+
+            string jsLabel;
+            _service.ResolveJsRuntimeFlag(out jsLabel);
+            if (jsLabel == "No encontrado")
+            {
+                await BootstrapDenoAsync();
+            }
         }
 
         private async Task BootstrapYtDlpAsync()
@@ -1493,6 +1502,64 @@ namespace YTDLPPortable
                 ((TextBlock)_btnDismissUpdate.Content).Text = "Más tarde";
                 _btnApplyUpdate.Visibility = Visibility.Visible;
                 _isDownloadingFfmpeg = false;
+            }
+        }
+
+        private async Task BootstrapDenoAsync()
+        {
+            if (_isDownloadingDeno) return;
+            _isDownloadingDeno = true;
+
+            _updateBannerTitle.Text = "Runtime JS (Deno) no detectado — descargando versión portable";
+            _updateBannerSubtitle.Text = "Necesario para evitar errores 403 de YouTube (denoland/deno)...";
+            _btnApplyUpdate.Visibility = Visibility.Collapsed;
+            _btnDismissUpdate.Visibility = Visibility.Visible;
+            ((TextBlock)_btnDismissUpdate.Content).Text = "Cancelar";
+            _updateProgressBar.Visibility = Visibility.Visible;
+            _updateProgressBar.IsIndeterminate = true;
+            _updateBanner.Visibility = Visibility.Visible;
+
+            _denoCts = new CancellationTokenSource();
+            RoutedEventHandler cancelHandler = null;
+            cancelHandler = delegate
+            {
+                if (_denoCts != null) _denoCts.Cancel();
+            };
+            _btnDismissUpdate.Click += cancelHandler;
+
+            IProgress<UpdateProgressInfo> prog = new Progress<UpdateProgressInfo>(delegate(UpdateProgressInfo info)
+            {
+                _updateBannerSubtitle.Text = info.Stage;
+                _updateProgressBar.IsIndeterminate = info.IsIndeterminate;
+                if (!info.IsIndeterminate) _updateProgressBar.Value = info.Percent;
+                SetStatus(info.Stage, "#38BDF8");
+            });
+
+            try
+            {
+                await _service.DownloadPortableDenoAsync(prog, _denoCts.Token);
+                _updateBanner.Visibility = Visibility.Collapsed;
+                SetStatus("Deno portable instalado en la carpeta de la app.", "#10B981");
+                AppendLog("[deno] deno.exe instalado en ./");
+            }
+            catch (OperationCanceledException)
+            {
+                _updateBanner.Visibility = Visibility.Collapsed;
+                SetStatus("Descarga de Deno cancelada.", "#F59E0B");
+            }
+            catch (Exception ex)
+            {
+                _updateBannerSubtitle.Text = "No se pudo descargar Deno: " + ex.Message;
+                _updateProgressBar.Visibility = Visibility.Collapsed;
+                SetStatus("Error al descargar Deno: " + FirstLine(ex.Message), "#EF4444");
+                AppendLog("[deno] ERROR: " + ex.Message);
+            }
+            finally
+            {
+                _btnDismissUpdate.Click -= cancelHandler;
+                ((TextBlock)_btnDismissUpdate.Content).Text = "Más tarde";
+                _btnApplyUpdate.Visibility = Visibility.Visible;
+                _isDownloadingDeno = false;
             }
         }
 
@@ -1881,6 +1948,10 @@ namespace YTDLPPortable
                             track.Progress = 100;
                             track.StatusText = "✓ Existente";
                             break;
+                        case TrackState.Error:
+                            track.Progress = 0;
+                            track.StatusText = "Error";
+                            break;
                     }
                 }
             }
@@ -1954,6 +2025,7 @@ namespace YTDLPPortable
             if (_downloadCts != null) _downloadCts.Cancel();
             if (_updateCts != null) _updateCts.Cancel();
             if (_ffmpegCts != null) _ffmpegCts.Cancel();
+            if (_denoCts != null) _denoCts.Cancel();
         }
 
         private void AppendLog(string line)

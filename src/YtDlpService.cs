@@ -21,6 +21,8 @@ namespace YTDLPPortable
         private const string GitHubLatestReleaseApi = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
         private const string FfmpegLatestReleaseApi = "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest";
         private const string FfmpegFallbackZipUrl = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+        private const string DenoLatestReleaseApi = "https://api.github.com/repos/denoland/deno/releases/latest";
+        private const string DenoFallbackZipUrl = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
         private const string ConfigFileName = "mixtape.config.json";
         private const string LegacyConfigFileName = "ytdlp-portable.config.json";
 
@@ -116,6 +118,45 @@ namespace YTDLPPortable
             }
             sourceLabel = "No encontrado";
             return null;
+        }
+
+        public string ResolveJsRuntimeFlag(out string runtimeLabel)
+        {
+            string localDeno = Path.Combine(AppDir, "deno.exe");
+            if (File.Exists(localDeno))
+            {
+                runtimeLabel = "Deno portable";
+                return string.Format("--js-runtimes \"deno:{0}\"", EscapeArg(localDeno));
+            }
+            if (ExistsOnPath("deno.exe"))
+            {
+                runtimeLabel = "Deno (PATH)";
+                return "--js-runtimes deno";
+            }
+            if (ExistsOnPath("node.exe"))
+            {
+                runtimeLabel = "Node (PATH)";
+                return "--js-runtimes node";
+            }
+            runtimeLabel = "No encontrado";
+            return null;
+        }
+
+        private static bool ExistsOnPath(string exeName)
+        {
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            string[] parts = pathEnv.Split(Path.PathSeparator);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string dir = parts[i].Trim();
+                if (dir.Length == 0) continue;
+                try
+                {
+                    if (File.Exists(Path.Combine(dir, exeName))) return true;
+                }
+                catch { }
+            }
+            return false;
         }
 
         public void CleanupLeftoverUpdateArtifacts()
@@ -573,6 +614,116 @@ namespace YTDLPPortable
             }
         }
 
+        public async Task DownloadPortableDenoAsync(
+            IProgress<UpdateProgressInfo> progress,
+            CancellationToken ct)
+        {
+            ReportUpdate(progress, "Consultando Deno portable en GitHub...", 0, true);
+
+            string downloadUrl = DenoFallbackZipUrl;
+            long expectedSize = 0;
+            try
+            {
+                using (HttpResponseMessage apiResp = await Http.GetAsync(DenoLatestReleaseApi, ct))
+                {
+                    if (apiResp.IsSuccessStatusCode)
+                    {
+                        string json = await apiResp.Content.ReadAsStringAsync();
+                        JavaScriptSerializer ser = new JavaScriptSerializer();
+                        ser.MaxJsonLength = int.MaxValue;
+                        Dictionary<string, object> root = ser.Deserialize<Dictionary<string, object>>(json);
+                        object[] assets = GetArray(root, "assets");
+                        if (assets != null)
+                        {
+                            for (int i = 0; i < assets.Length; i++)
+                            {
+                                Dictionary<string, object> a = assets[i] as Dictionary<string, object>;
+                                if (a == null) continue;
+                                if (string.Equals(GetString(a, "name"), "deno-x86_64-pc-windows-msvc.zip", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    string u = GetString(a, "browser_download_url");
+                                    if (!string.IsNullOrWhiteSpace(u)) downloadUrl = u;
+                                    expectedSize = GetLong(a, "size");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { }
+
+            string stagingDir = Path.Combine(AppDir, ".update_staging");
+            TryDeleteDirectory(stagingDir);
+            Directory.CreateDirectory(stagingDir);
+            string zipPath = Path.Combine(stagingDir, "deno-win64.zip");
+            string denoDest = Path.Combine(AppDir, "deno.exe");
+
+            try
+            {
+                using (HttpResponseMessage resp = await Http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+                {
+                    resp.EnsureSuccessStatusCode();
+                    long totalBytes = resp.Content.Headers.ContentLength ?? expectedSize;
+                    using (Stream remote = await resp.Content.ReadAsStreamAsync())
+                    using (FileStream local = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true))
+                    {
+                        byte[] buffer = new byte[65536];
+                        long readTotal = 0;
+                        int read;
+                        while ((read = await remote.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
+                        {
+                            await local.WriteAsync(buffer, 0, read, ct);
+                            readTotal += read;
+                            if (totalBytes > 0)
+                            {
+                                double pct = (double)readTotal / totalBytes * 100.0;
+                                ReportUpdate(
+                                    progress,
+                                    string.Format("Descargando Deno ({0:0.0} / {1:0.0} MB)...",
+                                        readTotal / (1024.0 * 1024.0),
+                                        totalBytes / (1024.0 * 1024.0)),
+                                    pct,
+                                    false);
+                            }
+                        }
+                    }
+                }
+
+                ct.ThrowIfCancellationRequested();
+                ReportUpdate(progress, "Extrayendo deno.exe...", 100, true);
+
+                bool gotDeno = false;
+                await Task.Run(delegate
+                {
+                    using (ZipArchive archive = ZipFile.OpenRead(zipPath))
+                    {
+                        for (int i = 0; i < archive.Entries.Count; i++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            ZipArchiveEntry entry = archive.Entries[i];
+                            if (string.Equals(entry.Name, "deno.exe", StringComparison.OrdinalIgnoreCase))
+                            {
+                                entry.ExtractToFile(denoDest, true);
+                                gotDeno = true;
+                                break;
+                            }
+                        }
+                    }
+                }, ct);
+
+                if (!gotDeno)
+                {
+                    throw new InvalidOperationException("No se encontró deno.exe dentro del archivo descargado.");
+                }
+            }
+            finally
+            {
+                TryDeleteDirectory(stagingDir);
+            }
+        }
+
         private void SwapPortableBinaries(string newExePath, string newInternalDir)
         {
             string exeBak = Path.Combine(AppDir, "yt-dlp.exe.bak");
@@ -896,11 +1047,17 @@ namespace YTDLPPortable
 
             string ffmpegSrc;
             string ffmpegDir = ResolveFfmpegLocation(out ffmpegSrc);
+            string jsLabel;
+            string jsFlag = ResolveJsRuntimeFlag(out jsLabel);
 
             StringBuilder args = new StringBuilder();
             if (!string.IsNullOrEmpty(ffmpegDir))
             {
                 args.AppendFormat("--ffmpeg-location \"{0}\" ", EscapeArg(ffmpegDir));
+            }
+            if (!string.IsNullOrEmpty(jsFlag))
+            {
+                args.Append(jsFlag).Append(" ");
             }
 
             // Exact instructions from instrucciones.txt + --newline & --encoding utf-8 for reliable UI tracking
@@ -934,6 +1091,7 @@ namespace YTDLPPortable
 
             int totalTracks = Math.Max(1, album.Tracks.Count);
             int currentTrack = totalTracks == 1 ? 1 : 0;
+            bool currentTrackHadError = false;
             string detectedFolder = null;
             HashSet<string> playlistThumbDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -997,14 +1155,15 @@ namespace YTDLPPortable
                                 {
                                     CurrentTrackIndex = currentTrack,
                                     TotalTracks = totalTracks,
-                                    TrackPercent = 100,
+                                    TrackPercent = currentTrackHadError ? 0 : 100,
                                     OverallPercent = ((double)currentTrack / totalTracks) * 100.0,
-                                    TrackStateUpdate = TrackState.Completed,
+                                    TrackStateUpdate = currentTrackHadError ? TrackState.Error : TrackState.Completed,
                                     StatusMessage = string.Format("Preparando pista {0} de {1}...", idx, totalTracks)
                                 });
                             }
 
                             currentTrack = idx;
+                            currentTrackHadError = false;
                             progress.Report(new DownloadProgressInfo
                             {
                                 CurrentTrackIndex = currentTrack,
@@ -1057,6 +1216,22 @@ namespace YTDLPPortable
                             return;
                         }
 
+                        if (line.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (currentTrack == 0) currentTrack = 1;
+                            currentTrackHadError = true;
+                            progress.Report(new DownloadProgressInfo
+                            {
+                                CurrentTrackIndex = currentTrack,
+                                TotalTracks = totalTracks,
+                                TrackPercent = 0,
+                                OverallPercent = ((double)currentTrack / totalTracks) * 100.0,
+                                TrackStateUpdate = TrackState.Error,
+                                StatusMessage = line.Trim()
+                            });
+                            return;
+                        }
+
                         if (line.IndexOf("[ExtractAudio]", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             line.IndexOf("[EmbedThumbnail]", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             line.IndexOf("[Metadata]", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -1090,7 +1265,7 @@ namespace YTDLPPortable
 
                 CleanupTemporaryPlaylistCoverFolders(outputDir, detectedFolder, playlistThumbDirs, logLine);
 
-                if (proc.ExitCode == 0 && currentTrack > 0)
+                if (proc.ExitCode == 0 && currentTrack > 0 && !currentTrackHadError)
                 {
                     progress.Report(new DownloadProgressInfo
                     {
