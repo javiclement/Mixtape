@@ -40,7 +40,7 @@ namespace YTDLPPortable
             };
             HttpClient client = new HttpClient(handler);
             client.Timeout = TimeSpan.FromSeconds(45);
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mixtape/1.2");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mixtape/1.3");
             return client;
         }
 
