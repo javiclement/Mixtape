@@ -1,34 +1,34 @@
 # Mixtape
 
-Aplicación portable y minimalista para Windows diseñada para descargar álbumes, playlists y pistas de YouTube Music en **MP3 (máxima calidad V0)** con **carátula cuadrada 1:1 incrustada**, metadatos y carpeta organizada — sin instalación y sin dejar rastro en el PC.
+A minimalist, portable Windows desktop app to download YouTube Music albums, playlists, and tracks as **MP3 (highest V0 quality)** with **embedded 1:1 square cover art**, metadata tags, and clean folder organization — zero installation and zero trace left on the host PC.
 
-## Características
+## Features
 
-- **100% Portable**: ejecutable nativo WPF (.NET Framework 4.x) en un único archivo (`~145 KB`) que no extrae nada en `%TEMP%` ni escribe en el Registro o `AppData`.
-- **Detección previa del disco**: previsualiza carátula, título, artista, año, duración total y listado completo de pistas antes de descargar.
-- **Descarga en MP3 con carátula 1:1**: extrae el mejor audio disponible en MP3 (`--audio-quality 0`), recorta la carátula a formato cuadrado (`crop=ih:ih`), la incrusta en cada pista y guarda `cover.jpg` en la carpeta del álbum (limpiando carpetas temporales de miniatura).
-- **Auto-descarga inicial**: si `yt-dlp.exe` o `ffmpeg.exe` / `ffprobe.exe` no están presentes en la carpeta portable ni en el sistema, **Mixtape** los descarga automáticamente desde sus repositorios oficiales en GitHub al iniciar.
-- **Actualizador integrado**: comprueba y actualiza `yt-dlp.exe` desde `yt-dlp/yt-dlp` con verificación SHA-256.
-- **Acceso rápido a YouTube Music**: botón directo para abrir `https://music.youtube.com/explore` en tu navegador.
+- **100% Portable**: Native WPF (.NET Framework 4.x) single executable (`~150 KB`) that does not extract files to `%TEMP%` and writes nothing to the Windows Registry or `AppData`.
+- **Album & Track Preview**: Paste any album or playlist URL to inspect its square cover art, title, artist, release year, total duration, and full tracklist before downloading.
+- **MP3 + 1:1 Cover Art**: Extracts the best available audio to MP3 (`--audio-quality 0`), center-crops artwork to a square (`crop=ih:ih`), embeds it into every track, saves `cover.jpg` inside the album folder, and automatically cleans up temporary playlist thumbnail folders.
+- **Automatic First-Run Bootstrap**: If `yt-dlp.exe` or `ffmpeg.exe` / `ffprobe.exe` are not found locally or in `PATH`, **Mixtape** downloads them automatically from their official GitHub releases into the portable folder.
+- **Built-in `yt-dlp` Updater**: Checks `yt-dlp/yt-dlp` releases on GitHub and updates in place with SHA-256 verification.
+- **Quick YouTube Music Access**: One-click button to open `https://music.youtube.com/explore` in your browser.
 
-## Uso rápido (para usuarios)
+## Quick Start
 
-1. Descarga `Mixtape.exe` desde la pestaña **[Releases](../../releases)**.
-2. Colócalo en una carpeta (por ejemplo, en un pendrive).
-3. Ábrelo: la primera vez descargará automáticamente `yt-dlp` y `FFmpeg` dentro de esa misma carpeta.
-4. Pega la URL de un álbum o playlist, pulsa **Detectar disco** y luego **Descargar CD**.
+1. Download `Mixtape.exe` from **[Releases](../../releases)**.
+2. Place it in any folder (or on a USB flash drive).
+3. Launch `Mixtape.exe` — on first run it will automatically fetch `yt-dlp` and `FFmpeg` into the same directory.
+4. Paste an album or playlist URL, click **Detectar disco**, and then **Descargar CD**.
 
-## Compilación desde el código fuente
+## Build from Source
 
-Requiere Windows 10/11 (incluye el compilador `csc.exe` de .NET Framework 4.x de serie):
+Requires Windows 10/11 (uses the built-in .NET Framework 4.x `csc.exe` compiler):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\src\build.ps1
 ```
 
-Esto generará `Mixtape.exe` en la raíz del proyecto.
+This compiles `Mixtape.exe` in the project root.
 
-## Créditos y dependencias externas
+## Credits & Third-Party Dependencies
 
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) — motor de extracción y descarga.
-- [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds) — compilaciones portables de FFmpeg/FFprobe para Windows (descargadas bajo demanda en tiempo de ejecución).
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) — media extraction and download engine.
+- [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds) — portable Windows FFmpeg/FFprobe builds (downloaded on demand at runtime).
