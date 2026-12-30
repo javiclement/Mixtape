@@ -338,4 +338,19 @@ namespace YTDLPPortable
         public string DetectedOutputFolder { get; set; }
         public TrackState? TrackStateUpdate { get; set; }
     }
+
+    public class AppConfig
+    {
+        public string OutputDir { get; set; }
+        public bool AutoMoveEnabled { get; set; }
+        public string AutoMoveDir { get; set; }
+        public bool NormalizeTagsEnabled { get; set; }
+
+        public AppConfig()
+        {
+            NormalizeTagsEnabled = true;
+            AutoMoveEnabled = false;
+            AutoMoveDir = string.Empty;
+        }
+    }
 }

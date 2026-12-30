@@ -21,6 +21,8 @@ namespace YTDLPPortable
     public class MainWindow : Window
     {
         private readonly YtDlpService _service = new YtDlpService();
+        private readonly MetadataService _metadataService = new MetadataService();
+        private AppConfig _config;
         private string _outputDirectory;
         private string _lastAlbumFolder;
         private string _installedVersion;
@@ -60,6 +62,11 @@ namespace YTDLPPortable
         private Button _btnDetect;
         private TextBlock _btnDetectText;
         private TextBlock _outputDirText;
+        private CheckBox _chkNormalizeTags;
+        private CheckBox _chkAutoMove;
+        private TextBox _autoMoveDirBox;
+        private TextBlock _autoMovePlaceholder;
+        private Button _btnBrowseAutoMove;
 
         private Grid _emptyStateView;
         private Grid _loadingStateView;
@@ -98,7 +105,8 @@ namespace YTDLPPortable
         public MainWindow()
         {
             _service.CleanupLeftoverUpdateArtifacts();
-            _outputDirectory = _service.LoadOutputDirectory();
+            _config = _service.LoadConfig();
+            _outputDirectory = _config.OutputDir;
 
             Title = "Mixtape";
             Width = 900;
@@ -742,6 +750,111 @@ namespace YTDLPPortable
             destBar.Children.Add(destActions);
 
             stack.Children.Add(destBar);
+
+            // Post-processing & Network Auto-Move bar
+            Grid postBar = new Grid { Margin = new Thickness(4, 6, 4, 0) };
+            postBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            postBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            postBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            postBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _chkNormalizeTags = new CheckBox
+            {
+                IsChecked = _config.NormalizeTagsEnabled,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = BrushFromHex("#CBD5E1"),
+                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 14, 0),
+                Content = "Normalizar etiquetas (BBDD)",
+                ToolTip = "Consulta MusicBrainz e iTunes para corregir álbum, artista, año, pista, género, carátula y eliminar comentarios."
+            };
+            _chkNormalizeTags.Checked += delegate { SaveCurrentConfig(); };
+            _chkNormalizeTags.Unchecked += delegate { SaveCurrentConfig(); };
+            Grid.SetColumn(_chkNormalizeTags, 0);
+            postBar.Children.Add(_chkNormalizeTags);
+
+            _chkAutoMove = new CheckBox
+            {
+                IsChecked = _config.AutoMoveEnabled,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = BrushFromHex("#CBD5E1"),
+                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 8, 0),
+                Content = "Mover a red:",
+                ToolTip = "Mueve automáticamente la carpeta del disco etiquetado a la ruta local o de red indicada."
+            };
+            _chkAutoMove.Checked += delegate { UpdateAutoMoveUiState(); SaveCurrentConfig(); };
+            _chkAutoMove.Unchecked += delegate { UpdateAutoMoveUiState(); SaveCurrentConfig(); };
+            Grid.SetColumn(_chkAutoMove, 1);
+            postBar.Children.Add(_chkAutoMove);
+
+            Border autoMoveInputBorder = new Border
+            {
+                Background = BrushFromHex("#141720"),
+                BorderBrush = BrushFromHex("#252A38"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid autoMoveInputGrid = new Grid();
+            _autoMovePlaceholder = new TextBlock
+            {
+                Text = @"Ej: \\SERVIDOR\Musica o Z:\Musica",
+                FontSize = 11,
+                Foreground = BrushFromHex("#475569"),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+                Visibility = string.IsNullOrEmpty(_config.AutoMoveDir) ? Visibility.Visible : Visibility.Collapsed
+            };
+            _autoMoveDirBox = new TextBox
+            {
+                Text = _config.AutoMoveDir ?? string.Empty,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = BrushFromHex("#CBD5E1"),
+                CaretBrush = BrushFromHex("#F43F5E"),
+                FontSize = 11,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            _autoMoveDirBox.TextChanged += delegate
+            {
+                _autoMovePlaceholder.Visibility = string.IsNullOrEmpty(_autoMoveDirBox.Text)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            };
+            _autoMoveDirBox.LostFocus += delegate { SaveCurrentConfig(); };
+            _autoMoveDirBox.KeyDown += delegate(object s, KeyEventArgs ke)
+            {
+                if (ke.Key == Key.Enter)
+                {
+                    SaveCurrentConfig();
+                    Keyboard.ClearFocus();
+                }
+            };
+            autoMoveInputGrid.Children.Add(_autoMovePlaceholder);
+            autoMoveInputGrid.Children.Add(_autoMoveDirBox);
+            autoMoveInputBorder.Child = autoMoveInputGrid;
+            Grid.SetColumn(autoMoveInputBorder, 2);
+            postBar.Children.Add(autoMoveInputBorder);
+
+            _btnBrowseAutoMove = new Button
+            {
+                Style = (Style)Resources["FlatButton"],
+                Background = BrushFromHex("#171A23"),
+                BorderBrush = BrushFromHex("#252A38"),
+                BorderThickness = new Thickness(1),
+                Foreground = BrushFromHex("#CBD5E1"),
+                Padding = new Thickness(9, 3.5, 9, 3.5),
+                Content = new TextBlock { Text = "Seleccionar", FontSize = 11 }
+            };
+            _btnBrowseAutoMove.Click += OnBrowseAutoMoveDirClicked;
+            Grid.SetColumn(_btnBrowseAutoMove, 3);
+            postBar.Children.Add(_btnBrowseAutoMove);
+
+            UpdateAutoMoveUiState();
+            stack.Children.Add(postBar);
             return stack;
         }
 
@@ -1818,6 +1931,8 @@ namespace YTDLPPortable
 
             if (_currentAlbum == null || _isDetecting || _isUpdating) return;
 
+            SaveCurrentConfig();
+
             string ffSrc;
             _service.ResolveFfmpegLocation(out ffSrc);
             if (ffSrc == "No encontrado")
@@ -1861,11 +1976,16 @@ namespace YTDLPPortable
 
             try
             {
+                Action<string> uiLog = delegate(string line)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate { AppendLog(line); }));
+                };
+
                 int exitCode = await _service.DownloadAlbumAsync(
                     _currentAlbum,
                     _outputDirectory,
                     prog,
-                    delegate(string line) { Dispatcher.BeginInvoke(new Action(delegate { AppendLog(line); })); },
+                    uiLog,
                     _downloadCts.Token);
 
                 if (_downloadCts.IsCancellationRequested)
@@ -1884,10 +2004,87 @@ namespace YTDLPPortable
                             _currentAlbum.Tracks[i].Progress = 100;
                         }
                     }
+
+                    // Fallback folder detection if yt-dlp skipped all tracks without emitting Destination:
+                    if (string.IsNullOrWhiteSpace(_lastAlbumFolder) || !Directory.Exists(_lastAlbumFolder))
+                    {
+                        _lastAlbumFolder = FindLatestAlbumFolder(_outputDirectory, _currentAlbum.Title);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(_lastAlbumFolder) || !Directory.Exists(_lastAlbumFolder))
+                    {
+                        uiLog("[post] AVISO: No se pudo localizar la carpeta del álbum en: " + _outputDirectory);
+                    }
+
+                    bool movedSuccessfully = false;
+                    bool moveFailed = false;
+
+                    if (_config.NormalizeTagsEnabled && !string.IsNullOrWhiteSpace(_lastAlbumFolder) && Directory.Exists(_lastAlbumFolder))
+                    {
+                        SetStatus("Consultando BBDD y normalizando etiquetas...", "#38BDF8");
+                        _overallProgressBar.IsIndeterminate = true;
+                        string ffmpegDir = _service.ResolveFfmpegLocation(out ffSrc);
+                        _lastAlbumFolder = await _metadataService.NormalizeAlbumTagsAsync(
+                            _currentAlbum,
+                            _lastAlbumFolder,
+                            ffmpegDir,
+                            uiLog,
+                            _downloadCts.Token);
+                    }
+
+                    if (_config.AutoMoveEnabled && !string.IsNullOrWhiteSpace(_lastAlbumFolder) && Directory.Exists(_lastAlbumFolder))
+                    {
+                        if (string.IsNullOrWhiteSpace(_config.AutoMoveDir))
+                        {
+                            uiLog("[move] AVISO: 'Mover a red' está activado, pero la ruta está vacía.");
+                        }
+                        else
+                        {
+                            SetStatus("Moviendo disco a carpeta de red...", "#38BDF8");
+                            _overallProgressBar.IsIndeterminate = true;
+                            uiLog("[move] Iniciando envío a: " + _config.AutoMoveDir);
+                            try
+                            {
+                                _lastAlbumFolder = await _service.MoveAlbumFolderAsync(
+                                    _lastAlbumFolder,
+                                    _config.AutoMoveDir,
+                                    uiLog,
+                                    _downloadCts.Token);
+                                movedSuccessfully = true;
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
+                            }
+                            catch (Exception moveEx)
+                            {
+                                moveFailed = true;
+                                uiLog("[move] ERROR al mover a red: " + moveEx.Message);
+                            }
+                        }
+                    }
+
+                    _overallProgressBar.IsIndeterminate = false;
                     _overallProgressBar.Value = 100;
                     _overallPercentText.Text = "100%";
                     _btnOpenAlbumFolder.Visibility = Visibility.Visible;
-                    SetStatus("¡Disco descargado completamente en MP3 con su carátula!", "#10B981");
+
+                    if (moveFailed)
+                    {
+                        SetStatus("Disco descargado y etiquetado, pero falló el envío a red (revisa el registro).", "#F59E0B");
+                    }
+                    else if (movedSuccessfully)
+                    {
+                        SetStatus("¡Disco descargado, etiquetado y movido a la carpeta de red!", "#10B981");
+                    }
+                    else if (_config.NormalizeTagsEnabled)
+                    {
+                        SetStatus("¡Disco descargado y etiquetado correctamente!", "#10B981");
+                    }
+                    else
+                    {
+                        SetStatus("¡Disco descargado completamente en MP3 con su carátula!", "#10B981");
+                    }
                 }
                 else
                 {
@@ -1906,6 +2103,7 @@ namespace YTDLPPortable
             }
             finally
             {
+                _overallProgressBar.IsIndeterminate = false;
                 _isDownloading = false;
                 _btnDetect.IsEnabled = true;
                 _btnPaste.IsEnabled = true;
@@ -1997,9 +2195,78 @@ namespace YTDLPPortable
                     _outputDirectory = dlg.SelectedPath;
                     _outputDirText.Text = FormatDisplayPath(_outputDirectory);
                     _outputDirText.ToolTip = _outputDirectory;
-                    _service.SaveOutputDirectory(_outputDirectory);
+                    SaveCurrentConfig();
                     SetStatus("Carpeta de destino actualizada.", "#10B981");
                 }
+            }
+        }
+
+        private void OnBrowseAutoMoveDirClicked(object sender, RoutedEventArgs e)
+        {
+            using (System.Windows.Forms.FolderBrowserDialog dlg = new System.Windows.Forms.FolderBrowserDialog())
+            {
+                dlg.Description = "Selecciona la carpeta de red o local a la que mover los discos terminados";
+                if (!string.IsNullOrWhiteSpace(_autoMoveDirBox.Text) && Directory.Exists(_autoMoveDirBox.Text.Trim()))
+                {
+                    dlg.SelectedPath = _autoMoveDirBox.Text.Trim();
+                }
+                if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                {
+                    _autoMoveDirBox.Text = dlg.SelectedPath;
+                    _chkAutoMove.IsChecked = true;
+                    UpdateAutoMoveUiState();
+                    SaveCurrentConfig();
+                    SetStatus("Carpeta de red actualizada.", "#10B981");
+                }
+            }
+        }
+
+        private void UpdateAutoMoveUiState()
+        {
+            if (_chkAutoMove == null || _autoMoveDirBox == null || _btnBrowseAutoMove == null) return;
+            bool enabled = _chkAutoMove.IsChecked == true;
+            _autoMoveDirBox.IsEnabled = enabled;
+            _autoMoveDirBox.Opacity = enabled ? 1.0 : 0.45;
+            _btnBrowseAutoMove.IsEnabled = true;
+        }
+
+        private void SaveCurrentConfig()
+        {
+            if (_config == null) _config = new AppConfig();
+            _config.OutputDir = _outputDirectory;
+            if (_chkNormalizeTags != null) _config.NormalizeTagsEnabled = _chkNormalizeTags.IsChecked == true;
+            if (_chkAutoMove != null) _config.AutoMoveEnabled = _chkAutoMove.IsChecked == true;
+            if (_autoMoveDirBox != null) _config.AutoMoveDir = _autoMoveDirBox.Text != null ? _autoMoveDirBox.Text.Trim() : string.Empty;
+            _service.SaveConfig(_config);
+        }
+
+        private static string FindLatestAlbumFolder(string outputDir, string albumTitle)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(outputDir) || !Directory.Exists(outputDir)) return null;
+                string[] dirs = Directory.GetDirectories(outputDir);
+                string best = null;
+                DateTime bestTime = DateTime.MinValue;
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    string name = System.IO.Path.GetFileName(dirs[i]);
+                    if (!string.IsNullOrWhiteSpace(albumTitle) &&
+                        name.IndexOf(albumTitle, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        DateTime wt = Directory.GetLastWriteTimeUtc(dirs[i]);
+                        if (wt > bestTime)
+                        {
+                            bestTime = wt;
+                            best = dirs[i];
+                        }
+                    }
+                }
+                return best;
+            }
+            catch
+            {
+                return null;
             }
         }
 

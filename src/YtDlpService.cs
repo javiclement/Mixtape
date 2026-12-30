@@ -166,36 +166,61 @@ namespace YTDLPPortable
             TryDeleteFile(Path.Combine(AppDir, "yt-dlp.exe.bak"));
         }
 
-        public string LoadOutputDirectory()
+        public AppConfig LoadConfig()
         {
+            AppConfig config = new AppConfig();
+            config.OutputDir = DefaultOutputDir;
             try
             {
                 string cfg = File.Exists(ConfigPath) ? ConfigPath : Path.Combine(AppDir, LegacyConfigFileName);
-                if (!File.Exists(cfg)) return DefaultOutputDir;
+                if (!File.Exists(cfg)) return config;
                 string json = File.ReadAllText(cfg, Encoding.UTF8);
                 JavaScriptSerializer ser = new JavaScriptSerializer();
                 Dictionary<string, object> dict = ser.Deserialize<Dictionary<string, object>>(json);
-                if (dict != null && dict.ContainsKey("outputDir") && dict["outputDir"] != null)
+                if (dict != null)
                 {
-                    string raw = dict["outputDir"].ToString().Trim();
-                    if (!string.IsNullOrEmpty(raw))
+                    if (dict.ContainsKey("outputDir") && dict["outputDir"] != null)
                     {
-                        if (!Path.IsPathRooted(raw))
+                        string raw = dict["outputDir"].ToString().Trim();
+                        if (!string.IsNullOrEmpty(raw))
                         {
-                            return Path.GetFullPath(Path.Combine(AppDir, raw));
+                            config.OutputDir = !Path.IsPathRooted(raw)
+                                ? Path.GetFullPath(Path.Combine(AppDir, raw))
+                                : raw;
                         }
-                        return raw;
+                    }
+                    if (dict.ContainsKey("autoMoveEnabled") && dict["autoMoveEnabled"] != null)
+                    {
+                        bool b;
+                        if (bool.TryParse(Convert.ToString(dict["autoMoveEnabled"], CultureInfo.InvariantCulture), out b))
+                        {
+                            config.AutoMoveEnabled = b;
+                        }
+                    }
+                    if (dict.ContainsKey("autoMoveDir") && dict["autoMoveDir"] != null)
+                    {
+                        config.AutoMoveDir = dict["autoMoveDir"].ToString().Trim();
+                    }
+                    if (dict.ContainsKey("normalizeTagsEnabled") && dict["normalizeTagsEnabled"] != null)
+                    {
+                        bool b;
+                        if (bool.TryParse(Convert.ToString(dict["normalizeTagsEnabled"], CultureInfo.InvariantCulture), out b))
+                        {
+                            config.NormalizeTagsEnabled = b;
+                        }
                     }
                 }
             }
             catch { }
-            return DefaultOutputDir;
+            return config;
         }
 
-        public void SaveOutputDirectory(string outputDir)
+        public void SaveConfig(AppConfig config)
         {
+            if (config == null) return;
             try
             {
+                string outputDir = string.IsNullOrWhiteSpace(config.OutputDir) ? DefaultOutputDir : config.OutputDir;
                 string fullOut = Path.GetFullPath(outputDir).TrimEnd('\\');
                 string fullApp = Path.GetFullPath(AppDir).TrimEnd('\\');
                 string stored = fullOut;
@@ -211,10 +236,25 @@ namespace YTDLPPortable
 
                 Dictionary<string, object> dict = new Dictionary<string, object>();
                 dict["outputDir"] = stored;
+                dict["autoMoveEnabled"] = config.AutoMoveEnabled;
+                dict["autoMoveDir"] = config.AutoMoveDir ?? string.Empty;
+                dict["normalizeTagsEnabled"] = config.NormalizeTagsEnabled;
                 JavaScriptSerializer ser = new JavaScriptSerializer();
                 File.WriteAllText(ConfigPath, ser.Serialize(dict), Encoding.UTF8);
             }
             catch { }
+        }
+
+        public string LoadOutputDirectory()
+        {
+            return LoadConfig().OutputDir;
+        }
+
+        public void SaveOutputDirectory(string outputDir)
+        {
+            AppConfig cfg = LoadConfig();
+            cfg.OutputDir = outputDir;
+            SaveConfig(cfg);
         }
 
         public Task<string> GetInstalledVersionAsync()
@@ -1617,6 +1657,98 @@ namespace YTDLPPortable
                 if (list != null) return list.ToArray();
             }
             return null;
+        }
+
+        public async Task<string> MoveAlbumFolderAsync(
+            string sourceAlbumDir,
+            string targetRootDir,
+            Action<string> logLine,
+            CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(sourceAlbumDir) || !Directory.Exists(sourceAlbumDir))
+            {
+                throw new DirectoryNotFoundException("No se encontró la carpeta del álbum descargado.");
+            }
+            if (string.IsNullOrWhiteSpace(targetRootDir))
+            {
+                throw new ArgumentException("La ruta de destino en red está vacía.");
+            }
+
+            string cleanSource = Path.GetFullPath(sourceAlbumDir).TrimEnd('\\', '/');
+            string cleanTargetRoot = targetRootDir.Trim().TrimEnd('\\', '/');
+            string albumFolderName = Path.GetFileName(cleanSource);
+            string destAlbumDir = Path.Combine(cleanTargetRoot, albumFolderName);
+
+            if (string.Equals(cleanSource, destAlbumDir, StringComparison.OrdinalIgnoreCase))
+            {
+                if (logLine != null) logLine("[move] El álbum ya está en la carpeta de destino.");
+                return destAlbumDir;
+            }
+
+            return await Task.Run(delegate
+            {
+                ct.ThrowIfCancellationRequested();
+
+                if (!Directory.Exists(cleanTargetRoot))
+                {
+                    Directory.CreateDirectory(cleanTargetRoot);
+                }
+
+                if (!Directory.Exists(destAlbumDir))
+                {
+                    Directory.CreateDirectory(destAlbumDir);
+                }
+
+                string[] allDirs = Directory.GetDirectories(cleanSource, "*", SearchOption.AllDirectories);
+                for (int i = 0; i < allDirs.Length; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string rel = allDirs[i].Substring(cleanSource.Length).TrimStart('\\', '/');
+                    string subDest = Path.Combine(destAlbumDir, rel);
+                    if (!Directory.Exists(subDest))
+                    {
+                        Directory.CreateDirectory(subDest);
+                    }
+                }
+
+                string[] allFiles = Directory.GetFiles(cleanSource, "*.*", SearchOption.AllDirectories);
+                for (int i = 0; i < allFiles.Length; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string srcFile = allFiles[i];
+                    string rel = srcFile.Substring(cleanSource.Length).TrimStart('\\', '/');
+                    string dstFile = Path.Combine(destAlbumDir, rel);
+                    string tmpDst = dstFile + ".part";
+
+                    File.Copy(srcFile, tmpDst, true);
+                    FileInfo srcInfo = new FileInfo(srcFile);
+                    FileInfo dstInfo = new FileInfo(tmpDst);
+                    if (!dstInfo.Exists || dstInfo.Length != srcInfo.Length)
+                    {
+                        try { if (File.Exists(tmpDst)) File.Delete(tmpDst); } catch { }
+                        throw new IOException("Error al verificar la copia de: " + rel);
+                    }
+
+                    if (File.Exists(dstFile))
+                    {
+                        File.Delete(dstFile);
+                    }
+                    File.Move(tmpDst, dstFile);
+
+                    if (logLine != null)
+                    {
+                        logLine("[move] Copiado: " + rel);
+                    }
+                }
+
+                Directory.Delete(cleanSource, true);
+                if (logLine != null)
+                {
+                    logLine("[move] Carpeta movida correctamente a: " + destAlbumDir);
+                }
+
+                return destAlbumDir;
+            }, ct);
         }
 
         private static void TryDeleteDirectory(string path)

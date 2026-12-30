@@ -24,6 +24,7 @@ $outExe = Join-Path (Split-Path -Parent $srcDir) "Mixtape.exe"
     /reference:"$fw\System.Windows.Forms.dll" `
     "$srcDir\AssemblyInfo.cs" `
     "$srcDir\Models.cs" `
+    "$srcDir\MetadataService.cs" `
     "$srcDir\YtDlpService.cs" `
     "$srcDir\MainWindow.cs" `
     "$srcDir\Program.cs"
