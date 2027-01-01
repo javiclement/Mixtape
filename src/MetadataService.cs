@@ -130,9 +130,10 @@ namespace YTDLPPortable
                 NormalizedTrackMeta matchedTrack = MatchTrackForFile(filePath, fallbackNum, album, meta);
                 int trackNum = matchedTrack.TrackNumber > 0 ? matchedTrack.TrackNumber : fallbackNum;
                 int discNum = matchedTrack.DiscNumber > 0 ? matchedTrack.DiscNumber : 1;
-                string trackArtist = NormalizeAllCapsName(matchedTrack.Artist);
+                string trackArtist = Regex.Replace(matchedTrack.Artist ?? string.Empty, @"\s*-\s*Topic$", "", RegexOptions.IgnoreCase).Trim();
+                trackArtist = NormalizeAllCapsName(trackArtist);
                 if (string.IsNullOrWhiteSpace(trackArtist)) trackArtist = NormalizeAllCapsName(meta.AlbumArtist);
-                string albumArtist = NormalizeAllCapsName(meta.AlbumArtist);
+                string albumArtist = NormalizeAllCapsName(Regex.Replace(meta.AlbumArtist ?? string.Empty, @"\s*-\s*Topic$", "", RegexOptions.IgnoreCase).Trim());
 
                 int discTrackTotal = totalTracks;
                 if (totalDiscs > 1 && meta.Tracks.Count > 0)
@@ -161,6 +162,31 @@ namespace YTDLPPortable
                     meta.Year,
                     meta.Genre,
                     ct);
+
+                // Normalize track filename (remove fullwidth ':', '?', etc.)
+                string cleanFileTitle = CleanPathComponent(matchedTrack.Title);
+                if (!string.IsNullOrWhiteSpace(cleanFileTitle))
+                {
+                    string expectedName = string.Format("{0:D2} - {1}.mp3", trackNum, cleanFileTitle);
+                    string expectedPath = Path.Combine(albumFolder, expectedName);
+                    if (!string.Equals(filePath, expectedPath, StringComparison.Ordinal))
+                    {
+                        try
+                        {
+                            if (string.Equals(filePath, expectedPath, StringComparison.OrdinalIgnoreCase))
+                            {
+                                string tmpRen = filePath + ".ren";
+                                File.Move(filePath, tmpRen);
+                                File.Move(tmpRen, expectedPath);
+                            }
+                            else if (!File.Exists(expectedPath))
+                            {
+                                File.Move(filePath, expectedPath);
+                            }
+                        }
+                        catch { }
+                    }
+                }
             }
 
             if (logLine != null)
@@ -185,7 +211,7 @@ namespace YTDLPPortable
                 if (string.IsNullOrWhiteSpace(artist)) artist = "Desconocido";
                 string title = string.IsNullOrWhiteSpace(meta.AlbumTitle) ? "Álbum desconocido" : meta.AlbumTitle.Trim();
 
-                string cleanBase = SanitizeFolderComponent(artist) + " - " + SanitizeFolderComponent(title);
+                string cleanBase = CleanPathComponent(artist) + " - " + CleanPathComponent(title);
                 if (!string.IsNullOrWhiteSpace(meta.Year))
                 {
                     cleanBase += " (" + meta.Year + ")";
@@ -230,7 +256,7 @@ namespace YTDLPPortable
             return albumFolder;
         }
 
-        private static string NormalizeAllCapsName(string name)
+        public static string NormalizeAllCapsName(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return string.Empty;
             string trimmed = name.Trim();
@@ -241,22 +267,40 @@ namespace YTDLPPortable
             return trimmed;
         }
 
-        private static string SanitizeFolderComponent(string text)
+        public static string CleanPathComponent(string text)
         {
-            if (string.IsNullOrWhiteSpace(text)) return "Desconocido";
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            string s = text.Trim();
+
+            // Replace colons (ASCII & fullwidth) with " - " so "Mi Vida: Grandes Éxitos" -> "Mi Vida - Grandes Éxitos"
+            s = s.Replace(":", " - ").Replace("\uFF1A", " - ");
+
+            // Strip or replace fullwidth yt-dlp substitutions & invalid Windows filename characters
+            s = s.Replace("\uFF1F", "").Replace("?", "").Replace("\u00BF", ""); // ？ ? ¿
+            s = s.Replace("\uFF0A", "").Replace("*", "");                       // ＊ *
+            s = s.Replace("\uFF02", "").Replace("\"", "");                      // ＂ "
+            s = s.Replace("\uFF1C", "").Replace("<", "");                       // ＜ <
+            s = s.Replace("\uFF1E", "").Replace(">", "");                       // ＞ >
+            s = s.Replace("\uFF5C", "-").Replace("|", "-");                     // ｜ |
+            s = s.Replace("\uFF0F", "-").Replace("/", "-").Replace("\u29F8", "-"); // ／ / ⧸
+            s = s.Replace("\uFF3C", "-").Replace("\\", "-");                    // ＼ \
+
             char[] invalid = Path.GetInvalidFileNameChars();
-            StringBuilder sb = new StringBuilder(text.Length);
-            for (int i = 0; i < text.Length; i++)
+            StringBuilder sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
             {
-                char c = text[i];
+                char c = s[i];
                 bool isInvalid = false;
                 for (int j = 0; j < invalid.Length; j++)
                 {
                     if (c == invalid[j]) { isInvalid = true; break; }
                 }
-                sb.Append(isInvalid ? '_' : c);
+                if (!isInvalid) sb.Append(c);
             }
-            return sb.ToString().Trim().TrimEnd('.');
+
+            string cleaned = Regex.Replace(sb.ToString(), @"\s{2,}", " ");
+            cleaned = Regex.Replace(cleaned, @"\s*-\s*-\s*", " - ");
+            return cleaned.Trim().TrimEnd('.');
         }
 
         private async Task<NormalizedAlbumMeta> LookupBestMetadataAsync(

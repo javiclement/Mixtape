@@ -1100,7 +1100,11 @@ namespace YTDLPPortable
                 args.Append(jsFlag).Append(" ");
             }
 
-            // Exact instructions from instrucciones.txt + --newline & --encoding utf-8 for reliable UI tracking
+            string fixedFolderName = BuildSafeAlbumFolderName(album.Artist, album.Title, album.Year);
+            string fixedFolderFull = Path.Combine(outputDir, fixedFolderName);
+            Directory.CreateDirectory(fixedFolderFull);
+
+            // --newline & --encoding utf-8 for reliable UI tracking; single fixed folder prevents compilation tracks splitting by year
             args.Append("--newline --encoding utf-8 ");
             args.Append("-x --audio-format mp3 --audio-quality 0 --format \"ba/b\" --lazy-playlist ");
             args.Append("--convert-thumbnails jpg ");
@@ -1110,8 +1114,8 @@ namespace YTDLPPortable
             args.Append("--parse-metadata \"playlist_index:%(track_number)s\" ");
             args.Append("--parse-metadata \"%(album_artist,playlist_uploader,channel,uploader)s:%(album_artist)s\" ");
             args.Append("--write-thumbnail ");
-            args.Append("-o \"%(album_artist,playlist_uploader,channel,uploader|Desconocido)s - %(album,playlist_title)s (%(release_year,upload_date>%Y)s)/%(autonumber)s - %(title)s.%(ext)s\" ");
-            args.Append("-o \"thumbnail:%(album_artist,playlist_uploader,channel,uploader|Desconocido)s - %(album,playlist_title)s (%(release_year,upload_date>%Y)s)/cover\" ");
+            args.AppendFormat("-o \"{0}/%(autonumber)s - %(title)s.%(ext)s\" ", EscapeArg(fixedFolderName));
+            args.AppendFormat("-o \"thumbnail:{0}/cover\" ", EscapeArg(fixedFolderName));
             args.AppendFormat("\"{0}\"", EscapeArg(album.SourceUrl));
 
             ProcessStartInfo psi = new ProcessStartInfo
@@ -1132,7 +1136,7 @@ namespace YTDLPPortable
             int totalTracks = Math.Max(1, album.Tracks.Count);
             int currentTrack = totalTracks == 1 ? 1 : 0;
             bool currentTrackHadError = false;
-            string detectedFolder = null;
+            string detectedFolder = fixedFolderFull;
             HashSet<string> playlistThumbDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             Regex itemRx = new Regex(@"\[download\]\s+Downloading\s+item\s+(\d+)\s+of\s+(\d+|N/A)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -1749,6 +1753,26 @@ namespace YTDLPPortable
 
                 return destAlbumDir;
             }, ct);
+        }
+
+        private static string BuildSafeAlbumFolderName(string artist, string title, string year)
+        {
+            string a = MetadataService.CleanPathComponent(MetadataService.NormalizeAllCapsName(artist));
+            if (string.IsNullOrWhiteSpace(a)) a = "Desconocido";
+
+            string t = MetadataService.CleanPathComponent(title);
+            if (string.IsNullOrWhiteSpace(t)) t = "Álbum desconocido";
+
+            string folder = a + " - " + t;
+            if (!string.IsNullOrWhiteSpace(year))
+            {
+                string y = MetadataService.CleanPathComponent(year);
+                if (!string.IsNullOrWhiteSpace(y))
+                {
+                    folder += " (" + y + ")";
+                }
+            }
+            return folder;
         }
 
         private static void TryDeleteDirectory(string path)
